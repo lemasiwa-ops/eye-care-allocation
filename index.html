@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eye Care Practitioner Allocation</title>
+<style>
+  :root { color-scheme:light; font:16px/1.5 system-ui,sans-serif; color:#152e35; background:#eef4f3; }
+  * { box-sizing:border-box; }
+  body { margin:0; }
+  main { max-width:1080px; margin:auto; padding:2.5rem 1rem; }
+  header { background:#143a40; color:white; padding:2rem; border-radius:1rem; }
+  h1 { margin:0; font-size:clamp(1.7rem,5vw,3rem); line-height:1.13; }
+  h2 { margin:0 0 .65rem; font-size:1.2rem; }
+  section { background:white; border:1px solid #d5e2df; border-radius:1rem; margin-top:1rem; padding:1.3rem; }
+  p { margin:.6rem 0 0; }
+  button { border:1px solid #14574e; background:#14574e; color:white; font:inherit; font-weight:650; border-radius:.5rem; padding:.55rem .85rem; cursor:pointer; }
+  button.secondary { background:white; color:#14574e; }
+  button:disabled { opacity:.6; }
+  .actions { display:flex; gap:.65rem; flex-wrap:wrap; margin-top:1rem; }
+  .table-wrap { overflow:auto; }
+  table { width:100%; min-width:590px; border-collapse:collapse; }
+  th,td { text-align:left; border-bottom:1px solid #e1e9e7; padding:.55rem .65rem; }
+  th { background:#f0f6f5; }
+  a { color:#14574e; }
+  .error { color:#9d281e; }
+  [hidden] { display:none !important; }
+  details { margin-top:.8rem; }
+  label { display:block; margin-top:.6rem; }
+  input { font:inherit; width:100%; padding:.45rem; border:1px solid #829c99; border-radius:.35rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Eye Care Practitioner Allocation</h1>
+    <p>Allocate the week's mobile clinic sessions across six pilot counties.</p>
+  </header>
+  <section aria-labelledby="input-heading">
+    <h2 id="input-heading">Run an allocation rehearsal</h2>
+    <p>Operational figures are fictional. Leave the Sheet's weather overrides blank to use Met Éireann. An Orange or Red warning overlapping the planning week holds that county for scheduling review.</p>
+    <div class="actions">
+      <button id="sheet">Read Google Sheet and run</button>
+      <button id="sample" class="secondary">Run sample rehearsal</button>
+    </div>
+
+    <p id="status" role="status" aria-live="polite"></p>
+  </section>
+  <section id="results" aria-labelledby="results-heading" hidden>
+    <h2 id="results-heading">Allocation</h2>
+    <p id="overview"></p>
+    <p id="age-priority"></p>
+    <p id="weather-source"></p>
+    <p id="weather-review" hidden></p>
+    <ol id="review-queue" hidden></ol>
+    <ul id="weather-warnings" hidden></ul>
+    <p><a href="https://www.met.ie/warnings">Met Éireann warnings</a> · Met Éireann Custom Open Data Licence.</p>
+    <ol id="rounds"></ol>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>County</th><th>Starting gap</th><th>Sessions</th><th>Remaining gap</th><th>Under 5 or 70+ still uncovered</th><th>Historical median</th><th>Weather</th><th>Scheduling status</th><th>Notes</th></tr></thead>
+        <tbody id="county-results"></tbody>
+      </table>
+    </div>
+    <p><a href="https://data.gov.ie/en_GB/dataset/dha90-inpatient-and-daycase-hospital-discharges-by-high-level-principal-diagnosis">DHA90 historical data</a> · Department of Health, CC BY 4.0 · 2023–2025 median eye day cases.</p>
+  </section>
+</main>
+<script>
+"use strict";
+const history = Object.freeze({"carlow": 638, "cavan": 1031, "clare": 1908, "cork": 6177, "donegal": 3445, "dublin": 23538, "galway": 3734, "kerry": 1144, "kildare": 3204, "kilkenny": 953, "laois": 1138, "leitrim": 810, "limerick": 3584, "longford": 642, "louth": 2048, "mayo": 2507, "meath": 2591, "monaghan": 1036, "offaly": 1236, "roscommon": 1043, "sligo": 2363, "tipperary": 2373, "waterford": 1413, "westmeath": 1198, "wexford": 2587, "wicklow": 3559});
+const countyColumns = ["county_id", "county", "ready_to_book", "existing_slots",
+  "slots_per_session", "last_clinic_date", "site_ready", "max_extra_sessions",
+  "notes", "weather_override", "max_extra_sessions_override"];
+const ageColumns = ["uncovered_under_5", "uncovered_70_plus"];
+const exampleCounties = [
+  countyColumns.join(","),
+  "galway,Galway,38,30,10,2026-12-04,TRUE,2,Fictional rehearsal data,,",
+  "offaly,Offaly,31,13,10,2026-11-27,TRUE,2,Fictional rehearsal data,,",
+  "westmeath,Westmeath,30,12,10,2026-11-27,TRUE,2,Fictional rehearsal data,,",
+  "laois,Laois,27,13,10,2026-12-01,TRUE,1,Fictional rehearsal data,,",
+  "roscommon,Roscommon,25,9,10,2026-11-25,TRUE,2,Fictional rehearsal data,,",
+  "longford,Longford,35,5,10,2026-11-13,TRUE,2,Fictional rehearsal data,,"
+].join("\n");
+const exampleSettings = "setting,value\nplanning_week_start,2026-12-14\ntotal_mobile_sessions,3";
+const weatherLevels = ["NONE", "YELLOW", "ORANGE", "RED"];
+// County FIPS codes from Met Éireann's warning feed specification.
+const weatherCodes = {
+  carlow:"EI01", cavan:"EI02", clare:"EI03", cork:"EI04", donegal:"EI06", dublin:"EI07",
+  galway:"EI10", kerry:"EI11", kildare:"EI12", kilkenny:"EI13", leitrim:"EI14", laois:"EI15",
+  limerick:"EI16", longford:"EI18", louth:"EI19", mayo:"EI20", meath:"EI21", monaghan:"EI22",
+  offaly:"EI23", roscommon:"EI24", sligo:"EI25", tipperary:"EI26", waterford:"EI27",
+  westmeath:"EI29", wexford:"EI30", wicklow:"EI31"
+};
+const irishDate = new Intl.DateTimeFormat("en-IE", {
+  timeZone:"Europe/Dublin", year:"numeric", month:"2-digit", day:"2-digit"
+});
+
+function readCsv(raw, required, name) {
+  const csv = raw.replace(/^\uFEFF/, "");
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let index = 0; index < csv.length; index += 1) {
+    const character = csv[index];
+    if (character === '"') {
+      if (quoted && csv[index + 1] === '"') {
+        field += '"';
+        index += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (!quoted && character === ",") {
+      row.push(field.trim());
+      field = "";
+    } else if (!quoted && (character === "\n" || character === "\r")) {
+      row.push(field.trim());
+      if (row.some(Boolean)) rows.push(row);
+      row = [];
+      field = "";
+      if (character === "\r" && csv[index + 1] === "\n") index += 1;
+    } else {
+      field += character;
+    }
+  }
+  if (quoted) throw new Error(name + " contains an unfinished quoted field.");
+  row.push(field.trim());
+  if (row.some(Boolean)) rows.push(row);
+  const header = rows.shift() || [];
+  const missing = required.filter(column => !header.includes(column));
+  if (missing.length) throw new Error(name + " is missing columns: " + missing.join(", ") + ".");
+  return rows.map(values => Object.fromEntries(header.map((column, i) => [column, values[i] ?? ""])));
+}
+
+function integer(value, label, minimum = 0) {
+  const number = Number(value);
+  if (!/^\d+$/.test(value ?? "") || !Number.isSafeInteger(number) || number < minimum) {
+    throw new Error(label + " must be a whole number of at least " + minimum + ".");
+  }
+  return number;
+}
+
+function date(value, label) {
+  const time = Date.parse(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? "") || !Number.isFinite(time)
+      || new Date(time).toISOString().slice(0, 10) !== value) {
+    throw new Error(label + " must be a valid date in YYYY-MM-DD format.");
+  }
+  return time;
+}
+
+function localDay(time) {
+  const parts = Object.fromEntries(irishDate.formatToParts(time).map(part => [part.type, part.value]));
+  return parts.year + "-" + parts.month + "-" + parts.day;
+}
+
+function warningsForWeek(feed, week, weekStart) {
+  if (!feed) return [];
+  const checkedAt = Date.parse(feed.checked_at);
+  if (!Number.isFinite(checkedAt) || !Array.isArray(feed.warnings)) {
+    throw new Error("Met Éireann weather data could not be verified. No allocation was made.");
+  }
+  const weekEnd = new Date(weekStart + 6 * 86400000).toISOString().slice(0, 10);
+  const relevant = [];
+  for (const warning of feed.warnings) {
+    if (warning.status === "Advisory") continue;
+    const level = warning.level?.toUpperCase();
+    const onset = Date.parse(warning.onset);
+    const expiry = Date.parse(warning.expiry);
+    if (warning.status !== "Warning" || !weatherLevels.slice(1).includes(level)
+        || !Array.isArray(warning.regions) || !warning.regions.every(code => typeof code === "string")
+        || !Number.isFinite(onset) || !Number.isFinite(expiry) || expiry <= onset) {
+      throw new Error("Met Éireann returned a warning in an unexpected format. No allocation was made.");
+    }
+    if (expiry > checkedAt && localDay(onset) <= weekEnd && localDay(expiry - 1) >= week) {
+      relevant.push({ warning, level });
+    }
+  }
+  return relevant;
+}
+
+function allocate(countyCsv, settingsCsv, feed = null) {
+  const inputs = readCsv(countyCsv, countyColumns, "county_inputs");
+  if (inputs[0] && Object.hasOwn(inputs[0], ageColumns[0]) !== Object.hasOwn(inputs[0], ageColumns[1])) {
+    throw new Error("Add both age columns: uncovered_under_5 and uncovered_70_plus.");
+  }
+  const agePriorityEnabled = inputs.some(row => ageColumns.some(column => Boolean(row[column])));
+  const entries = readCsv(settingsCsv, ["setting", "value"], "settings");
+  const settings = new Map(entries.map(row => [row.setting, row.value]));
+  if (settings.size !== entries.length) throw new Error("settings contains a duplicate setting.");
+  const week = settings.get("planning_week_start");
+  const weekStart = date(week, "planning_week_start");
+  const liveWarnings = warningsForWeek(feed, week, weekStart);
+  const sessions = integer(settings.get("total_mobile_sessions"), "total_mobile_sessions");
+  if (inputs.length < 6) throw new Error("county_inputs needs at least six county rows.");
+  if (new Set(inputs.map(row => row.county_id)).size !== inputs.length) {
+    throw new Error("Each county_id must appear once.");
+  }
+  const counties = inputs.map(row => {
+    const id = row.county_id;
+    if (!Object.hasOwn(history, id)) throw new Error("No DHA90 benchmark for county_id " + id + ".");
+    if (!row.county) throw new Error(id + " needs a county name.");
+    const enteredOverride = row.weather_override.toUpperCase();
+    const override = enteredOverride === "GREEN" ? "NONE" : enteredOverride;
+    if (override && !weatherLevels.includes(override)) {
+      throw new Error(row.county + " weather_override must be blank, GREEN, NONE, YELLOW, ORANGE or RED.");
+    }
+    const countyWarnings = liveWarnings.filter(item => item.warning.regions.includes(weatherCodes[id]));
+    const liveLevel = countyWarnings.reduce((highest, item) =>
+      Math.max(highest, weatherLevels.indexOf(item.level)), 0);
+    const weather = override || weatherLevels[liveLevel];
+    const site = row.site_ready.toUpperCase();
+    if (!["TRUE", "FALSE"].includes(site)) throw new Error(row.county + " site_ready must be TRUE or FALSE.");
+    const startingGap = Math.max(0, integer(row.ready_to_book, id + " ready_to_book")
+      - integer(row.existing_slots, id + " existing_slots"));
+    const priorityRemaining = agePriorityEnabled
+      ? ageColumns.reduce((total, column) => total + integer(row[column], id + " " + column), 0)
+      : 0;
+    if (priorityRemaining > startingGap) {
+      throw new Error(row.county + "'s combined age counts cannot exceed its uncovered booking gap of " + startingGap + ".");
+    }
+    return {
+      id, name: row.county, notes: row.notes, ready: site === "TRUE", startingGap,
+      remaining: startingGap, priorityRemaining, allocated: 0, benchmark: history[id], weather, override,
+      weatherReview: weather === "ORANGE" || weather === "RED",
+      slots: integer(row.slots_per_session, id + " slots_per_session", 1),
+      lastClinic: date(row.last_clinic_date, id + " last_clinic_date"),
+      limit: integer(row.max_extra_sessions_override || row.max_extra_sessions, id + " session limit")
+    };
+  });
+  const countyOrder = counties.map(county => county.id).sort();
+  const weekNumber = Math.floor(weekStart / (7 * 86400000));
+  const rotationStart = ((weekNumber % countyOrder.length) + countyOrder.length) % countyOrder.length;
+  const rotatedOrder = countyOrder.slice(rotationStart).concat(countyOrder.slice(0, rotationStart));
+  const rotation = new Map(rotatedOrder.map((id, rank) => [id, rank]));
+  const compareDemand = (a, b) => b.priorityRemaining - a.priorityRemaining
+    || b.remaining - a.remaining || a.lastClinic - b.lastClinic
+    || b.benchmark - a.benchmark;
+  const rounds = [];
+  for (let step = 0; step < sessions; step += 1) {
+    const eligible = counties.filter(county => county.ready && !county.weatherReview
+      && county.remaining > 0 && county.allocated < county.limit);
+    eligible.sort((a, b) => compareDemand(a, b) || a.allocated - b.allocated
+      || rotation.get(a.id) - rotation.get(b.id));
+    const [chosen, runnerUp] = eligible;
+    if (!chosen) break;
+    let reason = "largest eligible gap of " + chosen.remaining;
+    if (chosen.priorityRemaining > (runnerUp?.priorityRemaining ?? 0)) {
+      reason = "largest eligible age-priority gap of " + chosen.priorityRemaining;
+    } else if (runnerUp?.remaining === chosen.remaining) {
+      if (runnerUp.lastClinic !== chosen.lastClinic) reason = "longest time since the last clinic among counties tied at " + chosen.remaining;
+      else if (runnerUp.benchmark !== chosen.benchmark) reason = "higher DHA90 median (" + chosen.benchmark + " versus " + runnerUp.benchmark + ") among counties tied on gap and last clinic date";
+      else if (runnerUp.allocated !== chosen.allocated) reason = "fewer sessions already allocated this week after gap, last clinic date and DHA90 median matched";
+      else reason = "rotating weekly county order after all other criteria matched";
+    }
+    const covered = Math.min(chosen.slots, chosen.remaining);
+    const priorityCovered = Math.min(covered, chosen.priorityRemaining);
+    chosen.priorityRemaining -= priorityCovered;
+    chosen.remaining -= covered;
+    chosen.allocated += 1;
+    rounds.push({ name: chosen.name, reason, covered, priorityCovered, remaining: chosen.remaining });
+  }
+  const relevantWarnings = liveWarnings.filter(item =>
+    counties.some(county => item.warning.regions.includes(weatherCodes[county.id])));
+  const reviewQueue = counties.filter(county => county.weatherReview).sort((a, b) =>
+    weatherLevels.indexOf(b.weather) - weatherLevels.indexOf(a.weather)
+    || compareDemand(a, b) || rotation.get(a.id) - rotation.get(b.id));
+  return { counties, rounds, sessions, week, checkedAt: feed?.checked_at, relevantWarnings, reviewQueue, agePriorityEnabled };
+}
+
+async function fetchFeed(name) {
+  const worker = "https://eye-care-allocation.lemasiwa.workers.dev";
+  const response = await fetch(worker + "/feeds/" + name, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(20000)
+  });
+  const body = await response.text();
+  if (!response.ok) throw new Error(body);
+  return body;
+}
+
+function show(result) {
+  const { counties, rounds, sessions, week, checkedAt, relevantWarnings, reviewQueue, agePriorityEnabled } = result;
+  const covered = rounds.reduce((total, round) => total + round.covered, 0);
+  document.getElementById("overview").textContent =
+    "Week of " + week + " · " + rounds.length + " of " + sessions + " sessions allocated · " + covered + " appointments covered";
+  document.getElementById("age-priority").textContent = agePriorityEnabled
+    ? "Age priority applied to uncovered appointments for under-5s and people aged 70 and over."
+    : "Age priority inactive. The Sheet has no age-priority counts entered.";
+  const weatherSource = document.getElementById("weather-source");
+  const checkTime = checkedAt && new Date(checkedAt).toLocaleString("en-IE", {
+    timeZone:"Europe/Dublin", dateStyle:"medium", timeStyle:"short"
+  });
+  weatherSource.textContent = checkTime
+    ? "Met Éireann checked " + checkTime + " (Irish time). " +
+      (relevantWarnings.length ? "Published warnings overlapping the planning week are listed below."
+        : "No published warnings overlap the planning week for these counties at the time checked.") +
+      " Check again closer to the clinic."
+    : "Sample run with simulated weather.";
+  const warningList = document.getElementById("weather-warnings");
+  warningList.hidden = relevantWarnings.length === 0;
+  warningList.replaceChildren(...relevantWarnings.map(({warning, level}) => {
+    const item = document.createElement("li");
+    const areas = counties.filter(county => warning.regions.includes(weatherCodes[county.id]));
+    item.textContent = level + " · " + warning.headline + " · " +
+      areas.map(county => county.name).join(", ") + " · " + warning.onset + " to " + warning.expiry;
+    return item;
+  }));
+  const weatherReview = document.getElementById("weather-review");
+  const queue = document.getElementById("review-queue");
+  weatherReview.hidden = queue.hidden = reviewQueue.length === 0;
+  weatherReview.textContent = "Weather review queue. These counties are held for the scheduling lead.";
+  queue.replaceChildren(...reviewQueue.map(county => {
+    const item = document.createElement("li");
+    item.textContent = county.name + " (" + county.weather + (county.override ? " rehearsal override" : "")
+      + ") · " + county.remaining + " uncovered appointments"
+      + (agePriorityEnabled ? ", including " + county.priorityRemaining + " in the priority age groups" : "");
+    return item;
+  }));
+  if (rounds.length < sessions) {
+    document.getElementById("overview").textContent += " · " + (sessions - rounds.length)
+      + " unallocated because no eligible site can use another session.";
+  }
+  const roundItems = rounds.map(round => {
+    const item = document.createElement("li");
+    item.textContent = round.name + " - " + round.reason + ". Covers " + round.covered
+      + (agePriorityEnabled ? ", including " + round.priorityCovered + " in the priority age groups" : "")
+      + ". " + round.remaining + " remain.";
+    return item;
+  });
+  document.getElementById("rounds").replaceChildren(...roundItems);
+  const tableRows = counties.map(county => {
+    const tr = document.createElement("tr");
+    const weatherLabel = (county.weather === "NONE" ? "No warning" : county.weather) + (county.override ? " (rehearsal override)" : "")
+      + (county.weatherReview ? " · Review required" : "");
+    let schedulingStatus = "Eligible · Waitlisted";
+    if (county.weatherReview) schedulingStatus = "Held for weather review";
+    else if (!county.ready) schedulingStatus = "Site unavailable";
+    else if (county.remaining === 0) schedulingStatus = "Gap covered";
+    else if (county.allocated >= county.limit) schedulingStatus = "Site session limit reached";
+    else if (county.allocated > 0) schedulingStatus = "Allocated · Gap remains";
+    for (const value of [county.name, county.startingGap, county.allocated, county.remaining,
+      agePriorityEnabled ? county.priorityRemaining : "—", county.benchmark, weatherLabel, schedulingStatus, county.notes]) {
+      const td = document.createElement("td");
+      td.textContent = value;
+      tr.append(td);
+    }
+    return tr;
+  });
+  document.getElementById("county-results").replaceChildren(...tableRows);
+  document.getElementById("results").hidden = false;
+}
+
+async function run(useSheet) {
+  const status = document.getElementById("status");
+  const controls = [document.getElementById("sheet"), document.getElementById("sample")];
+  for (const button of controls) button.disabled = true;
+  document.getElementById("results").hidden = true;
+  status.className = "";
+  status.textContent = useSheet ? "Reading the Google Sheet and Met Éireann warnings…" : "";
+  try {
+    const [counties, settings, weather] = useSheet
+      ? await Promise.all([
+        fetchFeed("county_inputs"),
+        fetchFeed("settings"),
+        fetchFeed("weather").then(body => JSON.parse(body))
+      ])
+      : [exampleCounties, exampleSettings];
+    show(allocate(counties, settings, weather));
+    status.textContent = useSheet ? "Inputs read from Google Sheets and Met Éireann." : "Built-in fictional example.";
+  } catch (error) {
+    status.className = "error";
+    status.textContent = error.message;
+  } finally {
+    for (const button of controls) button.disabled = false;
+  }
+}
+
+document.getElementById("sheet").addEventListener("click", () => run(true));
+document.getElementById("sample").addEventListener("click", () => run(false));
+</script>
+</body>
+</html>
