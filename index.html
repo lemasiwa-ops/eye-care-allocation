@@ -5,29 +5,102 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Eye Care Practitioner Allocation</title>
 <style>
-  :root { color-scheme:light; font:16px/1.5 system-ui,sans-serif; color:#152e35; background:#eef4f3; }
+  :root {
+    color-scheme: dark;
+    font: 16px/1.55 "Segoe UI", system-ui, sans-serif;
+    color: #eef5ff;
+    background: #080f20;
+    --muted: #a7bdd9;
+    --blue: #70bcff;
+    --line: #28415f;
+  }
   * { box-sizing:border-box; }
-  body { margin:0; }
-  main { max-width:1080px; margin:auto; padding:2.5rem 1rem; }
-  header { background:#143a40; color:white; padding:2rem; border-radius:1rem; }
-  h1 { margin:0; font-size:clamp(1.7rem,5vw,3rem); line-height:1.13; }
-  h2 { margin:0 0 .65rem; font-size:1.2rem; }
-  section { background:white; border:1px solid #d5e2df; border-radius:1rem; margin-top:1rem; padding:1.3rem; }
-  p { margin:.6rem 0 0; }
-  button { border:1px solid #14574e; background:#14574e; color:white; font:inherit; font-weight:650; border-radius:.5rem; padding:.55rem .85rem; cursor:pointer; }
-  button.secondary { background:white; color:#14574e; }
+  body { margin:0; background:radial-gradient(ellipse at 70% 0%, #142d5c 0%, transparent 52%); }
+  main { max-width:1320px; margin:auto; padding:clamp(1rem, 3.5vw, 3rem); }
+  header {
+    position:relative; isolation:isolate; overflow:hidden; min-height:200px;
+    display:flex; flex-direction:column; justify-content:center;
+    padding:clamp(1.5rem, 4vw, 3.2rem);
+    border:1px solid #355b93; border-radius:1.45rem;
+    background:
+      radial-gradient(ellipse at 86% 30%, #1d5bc8 0%, transparent 51%),
+      linear-gradient(112deg, #10203d 15%, #112c59 100%);
+    box-shadow:0 18px 64px #01061366;
+  }
+  header::before, header::after { content:""; position:absolute; pointer-events:none; z-index:-1; }
+  header::before {
+    inset:0;
+    background:linear-gradient(#8dbfff20 1px, transparent 1px), linear-gradient(90deg, #8dbfff20 1px, transparent 1px);
+    background-size:32px 32px;
+    mask-image:linear-gradient(90deg, transparent 25%, #000 100%);
+  }
+  header::after {
+    width:clamp(260px, 42vw, 600px); aspect-ratio:1; right:-8%; top:-77%;
+    border:1px solid #92d9ff87; border-radius:50%;
+    box-shadow:0 0 0 23px #9dcfff23, 0 0 0 51px #9dcfff21, 0 0 0 83px #9dcfff17;
+  }
+  h1 { max-width:19ch; margin:0; font-size:clamp(2rem,4.7vw,3.8rem); line-height:1.02; letter-spacing:-.055em; text-wrap:balance; }
+  header p { color:#d5e7ff; max-width:52ch; margin:.9rem 0 0; }
+  h2 { margin:0 0 .55rem; font-size:clamp(1.2rem,2vw,1.55rem); letter-spacing:-.025em; }
+  section {
+    background:linear-gradient(140deg, #15243b, #0d192d);
+    border:1px solid var(--line); border-radius:1.2rem; margin-top:1.15rem; 
+    padding:clamp(1rem,3vw,1.75rem); box-shadow:0 16px 38px #00000029;
+  }
+  p { margin:.55rem 0 0; color:var(--muted); }
+  section[aria-labelledby="input-heading"] > p { max-width:82ch; }
+  button {
+    min-height:44px; border:1px solid #83d2ff; border-radius:.7rem; padding:.62rem 1rem;
+    color:#07172c; background:linear-gradient(115deg,#81ddff,#6fa4ff); font:inherit;
+    font-weight:700; cursor:pointer; box-shadow:0 5px 20px #3885f238;
+    transition:background .16s ease, box-shadow .16s ease;
+  }
+  button:hover:not(:disabled) { box-shadow:0 6px 26px #5baaef70; background:#a6e2ff; }
+  button.secondary { background:#122541; color:#cbe4ff; border-color:#42628c; box-shadow:none; }
+  button.secondary:hover:not(:disabled) { background:#243c61; }
   button:disabled { opacity:.6; }
-  .actions { display:flex; gap:.65rem; flex-wrap:wrap; margin-top:1rem; }
-  .table-wrap { overflow:auto; }
-  table { width:100%; min-width:590px; border-collapse:collapse; }
-  th,td { text-align:left; border-bottom:1px solid #e1e9e7; padding:.55rem .65rem; }
-  th { background:#f0f6f5; }
-  a { color:#14574e; }
-  .error { color:#9d281e; }
+  :focus-visible { outline:2px solid #9de7ff; outline-offset:4px; }
+  .actions { display:flex; gap:.65rem; flex-wrap:wrap; margin-top:1.15rem; }
+  #status { color:#a5dcff; font-size:.9rem; }
+  #status:empty, #unallocated:empty { display:none; }
+  #status.error { color:#ffb6c2; }
+  #overview { color:var(--blue); font-size:.92rem; }
+  .metrics { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:.8rem; margin:1.05rem 0; }
+  .metrics div {
+    min-width:0; padding:.8rem 1rem; border:1px solid #335677; border-radius:.75rem;
+    background:linear-gradient(140deg,#183255,#112239);
+  }
+  .metrics dt { color:#bcd3ec; font-size:.86rem; }
+  .metrics dd { margin:.13rem 0 0; color:#afe4ff; font-size:clamp(1.38rem,3vw,2.1rem); line-height:1.25; font-weight:710; font-variant-numeric:tabular-nums; }
+  #decision-deadlines, #weather-review, #unallocated { border-left:3px solid #69b4ff; padding:.25rem .7rem; background:#162b48; border-radius:0 .4rem .4rem 0; }
+  #weather-review, #decision-deadlines.needs-review, #unallocated:not(:empty) { border-color:#ffc47a; color:#ffdaaa; background:#49301980; }
+  #rounds { display:grid; gap:.45rem; margin:1rem 0 1.15rem; padding-left:1.45rem; }
+  #rounds li { padding:.28rem .4rem; color:#d5e8ff; }
+  #rounds li::marker, #review-queue li::marker { color:#7ccaff; font-weight:700; }
+  #review-queue, #weather-warnings { color:#ffd2a0; }
+  .table-wrap { overflow:auto; border:1px solid var(--line); border-radius:.65rem; scrollbar-color:#53739a #101e33; }
+  table { width:100%; min-width:1050px; border-collapse:separate; border-spacing:0; font-size:.86rem; }
+  th,td { text-align:left; border-bottom:1px solid #223c59; padding:.66rem .63rem; vertical-align:top; }
+  th { background:#1b3555; color:#d3e8ff; font-weight:650; }
+  td { background:#122137; font-variant-numeric:tabular-nums; }
+  tbody tr:nth-child(even) td { background:#152740; }
+  tbody tr:last-child td { border-bottom:0; }
+  thead th:first-child, tbody th:first-child { position:sticky; left:0; z-index:1; }
+  tbody th:first-child { background:#172e4a; color:#f1f7ff; white-space:nowrap; }
+  .pill { display:inline-block; border:1px solid #426388; border-radius:.45rem; padding:.08rem .4rem; color:#cbe5ff; background:#1b3656; }
+  .pill.review { color:#ffd6a9; border-color:#956a3d; background:#482c18; }
+  .source { color:var(--muted); font-size:.84rem; }
+  a { color:#9bd7ff; text-underline-offset:.18em; }
   [hidden] { display:none !important; }
-  details { margin-top:.8rem; }
-  label { display:block; margin-top:.6rem; }
-  input { font:inherit; width:100%; padding:.45rem; border:1px solid #829c99; border-radius:.35rem; }
+  @media (max-width:540px) {
+    header { min-height:0; }
+    header::after { top:-62%; right:-40%; }
+    .metrics { gap:.45rem; }
+    .metrics div { padding:.56rem; }
+    .metrics dt { line-height:1.25; }
+    .actions button { width:100%; }
+  }
+  @media (prefers-reduced-motion:reduce) { button { transition:none; } }
 </style>
 </head>
 <body>
@@ -50,21 +123,27 @@
   <section id="results" aria-labelledby="results-heading" hidden>
     <h2 id="results-heading">Allocation</h2>
     <p id="overview"></p>
+    <dl class="metrics">
+      <div><dt>Sessions allocated</dt><dd id="metric-sessions"></dd></div>
+      <div><dt>Appointments covered</dt><dd id="metric-covered"></dd></div>
+      <div><dt>Appointments still uncovered</dt><dd id="metric-remaining"></dd></div>
+    </dl>
+    <p id="unallocated"></p>
     <p id="age-priority"></p>
     <p id="decision-deadlines"></p>
     <p id="weather-source"></p>
     <p id="weather-review" hidden></p>
     <ol id="review-queue" hidden></ol>
     <ul id="weather-warnings" hidden></ul>
-    <p><a href="https://www.met.ie/warnings">Met Éireann warnings</a> · Met Éireann Custom Open Data Licence.</p>
+    <p class="source"><a href="https://www.met.ie/warnings">Met Éireann warnings</a> · Met Éireann Custom Open Data Licence.</p>
     <ol id="rounds"></ol>
-    <div class="table-wrap">
+    <div class="table-wrap" role="region" aria-label="County allocation details" tabindex="0">
       <table>
         <thead><tr><th>County</th><th>Starting gap</th><th>Sessions</th><th>Remaining gap</th><th>Under 5 or 70+ still uncovered</th><th>Historical median</th><th>Weather</th><th>Scheduling status</th><th>Clinic start</th><th>Finalise by</th><th>Notes</th></tr></thead>
         <tbody id="county-results"></tbody>
       </table>
     </div>
-    <p><a href="https://data.gov.ie/en_GB/dataset/dha90-inpatient-and-daycase-hospital-discharges-by-high-level-principal-diagnosis">DHA90 historical data</a> · Department of Health, CC BY 4.0 · 2023–2025 median eye day cases.</p>
+    <p class="source"><a href="https://data.gov.ie/en_GB/dataset/dha90-inpatient-and-daycase-hospital-discharges-by-high-level-principal-diagnosis">DHA90 historical data</a> · Department of Health, CC BY 4.0 · 2023-2025 median eye day cases.</p>
   </section>
 </main>
 <script>
@@ -99,6 +178,7 @@ const irishDate = new Intl.DateTimeFormat("en-IE", {
 const irishDateTime = new Intl.DateTimeFormat("en-IE", {
   timeZone:"Europe/Dublin", dateStyle:"medium", timeStyle:"short"
 });
+const displayDate = new Intl.DateTimeFormat("en-IE", {timeZone:"Europe/Dublin", dateStyle:"medium"});
 const finalisationLeadMs = 36 * 60 * 60 * 1000;
 
 function readCsv(raw, required, name) {
@@ -302,8 +382,11 @@ async function fetchFeed(name) {
 function show(result) {
   const { counties, rounds, sessions, week, checkedAt, relevantWarnings, reviewQueue, agePriorityEnabled } = result;
   const covered = rounds.reduce((total, round) => total + round.covered, 0);
-  document.getElementById("overview").textContent =
-    "Week of " + week + " · " + rounds.length + " of " + sessions + " sessions allocated · " + covered + " appointments covered";
+  const remaining = counties.reduce((total, county) => total + county.remaining, 0);
+  document.getElementById("overview").textContent = "Week of " + displayDate.format(date(week, "planning_week_start"));
+  document.getElementById("metric-sessions").textContent = rounds.length + " / " + sessions;
+  document.getElementById("metric-covered").textContent = covered;
+  document.getElementById("metric-remaining").textContent = remaining;
   document.getElementById("age-priority").textContent = agePriorityEnabled
     ? "Age priority applied to uncovered appointments for under-5s and people aged 70 and over."
     : "Age priority inactive. The Sheet has no age-priority counts entered.";
@@ -322,7 +405,9 @@ function show(result) {
   if (setDeadlines.length < counties.length) {
     deadlineMessages.push("Add a clinic start time in the Sheet to calculate a deadline for each remaining county.");
   }
-  document.getElementById("decision-deadlines").textContent = deadlineMessages.join(" ");
+  const deadlineSummary = document.getElementById("decision-deadlines");
+  deadlineSummary.textContent = deadlineMessages.join(" ");
+  deadlineSummary.classList.toggle("needs-review", due.length > 0);
   const weatherSource = document.getElementById("weather-source");
   const checkTime = checkedAt && new Date(checkedAt).toLocaleString("en-IE", {
     timeZone:"Europe/Dublin", dateStyle:"medium", timeStyle:"short"
@@ -353,10 +438,11 @@ function show(result) {
       + (agePriorityEnabled ? ", including " + county.priorityRemaining + " in the priority age groups" : "");
     return item;
   }));
-  if (rounds.length < sessions) {
-    document.getElementById("overview").textContent += " · " + (sessions - rounds.length)
-      + " unallocated because no eligible site can use another session.";
-  }
+  const unused = sessions - rounds.length;
+  document.getElementById("unallocated").textContent = unused
+    ? unused + (unused === 1 ? " session remains" : " sessions remain")
+      + " unallocated because no eligible site can use another session."
+    : "";
   const roundItems = rounds.map(round => {
     const item = document.createElement("li");
     item.textContent = round.name + " - " + round.reason + ". Covers " + round.covered
@@ -378,12 +464,22 @@ function show(result) {
     const clinicStart = county.clinic ? irishDateTime.format(county.clinic.start) : "Not entered";
     const deadline = county.clinic ? irishDateTime.format(county.clinic.deadline)
       + (county.clinic.needsReview ? " · Manual review" : "") : "—";
-    for (const value of [county.name, county.startingGap, county.allocated, county.remaining,
+    const values = [county.name, county.startingGap, county.allocated, county.remaining,
       agePriorityEnabled ? county.priorityRemaining : "—", county.benchmark, weatherLabel, schedulingStatus,
-      clinicStart, deadline, county.notes]) {
-      const td = document.createElement("td");
-      td.textContent = value;
-      tr.append(td);
+      clinicStart, deadline, county.notes];
+    for (const [index, value] of values.entries()) {
+      const cell = document.createElement(index === 0 ? "th" : "td");
+      if (index === 0) cell.scope = "row";
+      if (index === 6 || index === 7 || (index === 9 && county.clinic?.needsReview)) {
+        const pill = document.createElement("span");
+        const review = index === 9 || county.weatherReview;
+        pill.className = review ? "pill review" : "pill";
+        pill.textContent = value;
+        cell.append(pill);
+      } else {
+        cell.textContent = value;
+      }
+      tr.append(cell);
     }
     return tr;
   });
