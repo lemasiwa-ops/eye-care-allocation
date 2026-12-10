@@ -39,6 +39,7 @@
   <section aria-labelledby="input-heading">
     <h2 id="input-heading">Run an allocation rehearsal</h2>
     <p>Operational figures are fictional. Leave the Sheet's weather overrides blank to use Met Éireann. An Orange or Red warning overlapping the planning week holds that county for scheduling review.</p>
+    <p>The scheduling lead finalises the allocation at least 36 hours before the planned clinic. A clinic time is needed to show its deadline.</p>
     <div class="actions">
       <button id="sheet">Read Google Sheet and run</button>
       <button id="sample" class="secondary">Run sample rehearsal</button>
@@ -50,6 +51,7 @@
     <h2 id="results-heading">Allocation</h2>
     <p id="overview"></p>
     <p id="age-priority"></p>
+    <p id="decision-deadlines"></p>
     <p id="weather-source"></p>
     <p id="weather-review" hidden></p>
     <ol id="review-queue" hidden></ol>
@@ -58,7 +60,7 @@
     <ol id="rounds"></ol>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>County</th><th>Starting gap</th><th>Sessions</th><th>Remaining gap</th><th>Under 5 or 70+ still uncovered</th><th>Historical median</th><th>Weather</th><th>Scheduling status</th><th>Notes</th></tr></thead>
+        <thead><tr><th>County</th><th>Starting gap</th><th>Sessions</th><th>Remaining gap</th><th>Under 5 or 70+ still uncovered</th><th>Historical median</th><th>Weather</th><th>Scheduling status</th><th>Clinic start</th><th>Finalise by</th><th>Notes</th></tr></thead>
         <tbody id="county-results"></tbody>
       </table>
     </div>
@@ -94,6 +96,10 @@ const weatherCodes = {
 const irishDate = new Intl.DateTimeFormat("en-IE", {
   timeZone:"Europe/Dublin", year:"numeric", month:"2-digit", day:"2-digit"
 });
+const irishDateTime = new Intl.DateTimeFormat("en-IE", {
+  timeZone:"Europe/Dublin", dateStyle:"medium", timeStyle:"short"
+});
+const finalisationLeadMs = 36 * 60 * 60 * 1000;
 
 function readCsv(raw, required, name) {
   const csv = raw.replace(/^\uFEFF/, "");
@@ -154,6 +160,18 @@ function localDay(time) {
   return parts.year + "-" + parts.month + "-" + parts.day;
 }
 
+function clinicTiming(value, county, checkedAt) {
+  if (!value) return null;
+  const parts = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+  const start = Date.parse(value);
+  if (!parts || !Number.isFinite(start)) {
+    throw new Error(county + " clinic_start needs a date, time and time zone, for example 2026-12-17T14:00:00+00:00.");
+  }
+  date(parts[1], county + " clinic_start date");
+  const deadline = start - finalisationLeadMs;
+  return { start, deadline, needsReview: checkedAt >= deadline };
+}
+
 function warningsForWeek(feed, week, weekStart) {
   if (!feed) return [];
   const checkedAt = Date.parse(feed.checked_at);
@@ -191,6 +209,7 @@ function allocate(countyCsv, settingsCsv, feed = null) {
   const week = settings.get("planning_week_start");
   const weekStart = date(week, "planning_week_start");
   const liveWarnings = warningsForWeek(feed, week, weekStart);
+  const checkedAt = feed ? Date.parse(feed.checked_at) : Date.now();
   const sessions = integer(settings.get("total_mobile_sessions"), "total_mobile_sessions");
   if (inputs.length < 6) throw new Error("county_inputs needs at least six county rows.");
   if (new Set(inputs.map(row => row.county_id)).size !== inputs.length) {
@@ -223,6 +242,7 @@ function allocate(countyCsv, settingsCsv, feed = null) {
       id, name: row.county, notes: row.notes, ready: site === "TRUE", startingGap,
       remaining: startingGap, priorityRemaining, allocated: 0, benchmark: history[id], weather, override,
       weatherReview: weather === "ORANGE" || weather === "RED",
+      clinic: clinicTiming(row.clinic_start, row.county, checkedAt),
       slots: integer(row.slots_per_session, id + " slots_per_session", 1),
       lastClinic: date(row.last_clinic_date, id + " last_clinic_date"),
       limit: integer(row.max_extra_sessions_override || row.max_extra_sessions, id + " session limit")
@@ -287,6 +307,22 @@ function show(result) {
   document.getElementById("age-priority").textContent = agePriorityEnabled
     ? "Age priority applied to uncovered appointments for under-5s and people aged 70 and over."
     : "Age priority inactive. The Sheet has no age-priority counts entered.";
+  const setDeadlines = counties.filter(county => county.clinic);
+  const due = setDeadlines.filter(county => county.clinic.needsReview);
+  const nextDeadline = Math.min(...setDeadlines.filter(county => !county.clinic.needsReview)
+    .map(county => county.clinic.deadline));
+  const deadlineMessages = [];
+  if (due.length) {
+    deadlineMessages.push("Finalisation deadline reached. The scheduling lead must review " +
+      due.map(county => county.name).join(", ") + " before acting on the result.");
+  }
+  if (Number.isFinite(nextDeadline)) {
+    deadlineMessages.push("Next finalisation deadline: " + irishDateTime.format(nextDeadline) + " (Irish time).");
+  }
+  if (setDeadlines.length < counties.length) {
+    deadlineMessages.push("Add a clinic start time in the Sheet to calculate a deadline for each remaining county.");
+  }
+  document.getElementById("decision-deadlines").textContent = deadlineMessages.join(" ");
   const weatherSource = document.getElementById("weather-source");
   const checkTime = checkedAt && new Date(checkedAt).toLocaleString("en-IE", {
     timeZone:"Europe/Dublin", dateStyle:"medium", timeStyle:"short"
@@ -339,8 +375,12 @@ function show(result) {
     else if (county.remaining === 0) schedulingStatus = "Gap covered";
     else if (county.allocated >= county.limit) schedulingStatus = "Site session limit reached";
     else if (county.allocated > 0) schedulingStatus = "Allocated · Gap remains";
+    const clinicStart = county.clinic ? irishDateTime.format(county.clinic.start) : "Not entered";
+    const deadline = county.clinic ? irishDateTime.format(county.clinic.deadline)
+      + (county.clinic.needsReview ? " · Manual review" : "") : "—";
     for (const value of [county.name, county.startingGap, county.allocated, county.remaining,
-      agePriorityEnabled ? county.priorityRemaining : "—", county.benchmark, weatherLabel, schedulingStatus, county.notes]) {
+      agePriorityEnabled ? county.priorityRemaining : "—", county.benchmark, weatherLabel, schedulingStatus,
+      clinicStart, deadline, county.notes]) {
       const td = document.createElement("td");
       td.textContent = value;
       tr.append(td);
