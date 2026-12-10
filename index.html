@@ -90,6 +90,12 @@
   .pill { display:inline-block; border:1px solid #426388; border-radius:.45rem; padding:.08rem .4rem; color:#cbe5ff; background:#1b3656; }
   .pill.review { color:#ffd6a9; border-color:#956a3d; background:#482c18; }
   .source { color:var(--muted); font-size:.84rem; }
+  #question-form { display:grid; gap:.6rem; margin-top:1rem; max-width:76ch; }
+  #question-form label { font-weight:650; }
+  #question { width:100%; min-height:2.8rem; padding:.55rem .7rem; border:1px solid #426388;
+    border-radius:.55rem; background:#0b172a; color:inherit; font:inherit; }
+  #question-form button { justify-self:start; }
+  #question-answer { max-width:78ch; white-space:pre-wrap; overflow-wrap:anywhere; color:#e4f2ff; }
   a { color:#9bd7ff; text-underline-offset:.18em; }
   [hidden] { display:none !important; }
   @media (max-width:540px) {
@@ -144,6 +150,18 @@
       </table>
     </div>
     <p class="source"><a href="https://data.gov.ie/en_GB/dataset/dha90-inpatient-and-daycase-hospital-discharges-by-high-level-principal-diagnosis">DHA90 historical data</a> · Department of Health, CC BY 4.0 · 2023-2025 median eye day cases.</p>
+  </section>
+  <section aria-labelledby="questions-heading">
+    <h2 id="questions-heading">Ask about this allocation</h2>
+    <p id="question-help">Ask about a county, the allocation order or the historical benchmark. Run an allocation to choose between the Google Sheet and the sample. Use fictional or aggregate inputs only.</p>
+    <form id="question-form">
+      <label for="question">Your question</label>
+      <input id="question" type="text" maxlength="400" required aria-describedby="question-help" placeholder="Why did Offaly get a session ahead of Westmeath?">
+      <button id="ask" type="submit">Ask the tool</button>
+    </form>
+    <p id="question-answer" role="status" aria-live="polite"></p>
+    <p class="source" id="question-source"></p>
+    <p class="source">AI can make mistakes. The scheduling lead makes the final decision.</p>
   </section>
 </main>
 <script>
@@ -368,9 +386,10 @@ function allocate(countyCsv, settingsCsv, feed = null) {
   return { counties, rounds, sessions, week, checkedAt: feed?.checked_at, relevantWarnings, reviewQueue, agePriorityEnabled };
 }
 
+const workerOrigin = "https://eye-care-allocation.lemasiwa.workers.dev";
+
 async function fetchFeed(name) {
-  const worker = "https://eye-care-allocation.lemasiwa.workers.dev";
-  const response = await fetch(worker + "/feeds/" + name, {
+  const response = await fetch(workerOrigin + "/feeds/" + name, {
     cache: "no-store",
     signal: AbortSignal.timeout(20000)
   });
@@ -487,22 +506,36 @@ function show(result) {
   document.getElementById("results").hidden = false;
 }
 
+let selectedMode = null;
+const ask = document.getElementById("ask");
+const questionInput = document.getElementById("question");
+const answer = document.getElementById("question-answer");
+const answerSource = document.getElementById("question-source");
+const controls = [document.getElementById("sheet"), document.getElementById("sample"), ask];
+
+async function readAllocation(useSheet) {
+  const [counties, settings, weather] = useSheet
+    ? await Promise.all([
+      fetchFeed("county_inputs"),
+      fetchFeed("settings"),
+      fetchFeed("weather").then(body => JSON.parse(body))
+    ])
+    : [exampleCounties, exampleSettings];
+  return allocate(counties, settings, weather);
+}
+
 async function run(useSheet) {
   const status = document.getElementById("status");
-  const controls = [document.getElementById("sheet"), document.getElementById("sample")];
   for (const button of controls) button.disabled = true;
   document.getElementById("results").hidden = true;
+  selectedMode = null;
+  answer.textContent = "";
+  answerSource.textContent = "";
   status.className = "";
   status.textContent = useSheet ? "Reading the Google Sheet and Met Éireann warnings…" : "";
   try {
-    const [counties, settings, weather] = useSheet
-      ? await Promise.all([
-        fetchFeed("county_inputs"),
-        fetchFeed("settings"),
-        fetchFeed("weather").then(body => JSON.parse(body))
-      ])
-      : [exampleCounties, exampleSettings];
-    show(allocate(counties, settings, weather));
+    show(await readAllocation(useSheet));
+    selectedMode = useSheet;
     status.textContent = useSheet ? "Inputs read from Google Sheets and Met Éireann." : "Built-in fictional example.";
   } catch (error) {
     status.className = "error";
@@ -511,6 +544,88 @@ async function run(useSheet) {
     for (const button of controls) button.disabled = false;
   }
 }
+
+function explanationEvidence(result) {
+  const { week, checkedAt, agePriorityEnabled, sessions, rounds, counties } = result;
+  return {
+    week, weatherCheckedAt: checkedAt ?? null, agePriorityEnabled, sessions,
+    rounds,
+    counties: counties.map(county => ({
+      county: county.name, startingGap: county.startingGap, remainingGap: county.remaining,
+      priorityAgeGap: agePriorityEnabled ? county.priorityRemaining : null, sessions: county.allocated,
+      medianEyeDaycases2023To2025: county.benchmark,
+      weather: county.weather, weatherOverride: Boolean(county.override), weatherHold: county.weatherReview,
+      ready: county.ready, sessionCap: county.limit,
+      finaliseBy: county.clinic ? new Date(county.clinic.deadline).toISOString() : null
+    }))
+  };
+}
+
+function showComputedExplanation(question, result) {
+  const requested = result.counties.filter(county =>
+    new RegExp("\\b" + county.id + "\\b", "i").test(question));
+  const matching = result.rounds.filter(round => requested.some(county => county.name === round.name));
+  const rounds = requested.length ? matching : result.rounds;
+  const lines = rounds.map(round =>
+    round.name + ": " + round.reason + ". Covers " + round.covered + " appointments.");
+  for (const county of requested.filter(county => county.allocated === 0)) {
+    const status = county.weatherReview ? "on hold for weather review"
+      : !county.ready ? "site unavailable"
+      : county.startingGap === 0 ? "booking gap already covered"
+      : county.limit === 0 ? "session cap is zero" : "waitlisted";
+    lines.push(county.name + ": " + status + ". Historical DHA90 median: " + county.benchmark + " eye day cases.");
+  }
+  answer.textContent = lines.join("\n") || "No mobile sessions were allocated in this run.";
+}
+
+document.getElementById("question-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const question = questionInput.value.trim();
+  if (!question || ask.disabled) return;
+  answerSource.textContent = "";
+  if (/\b(?:travel|distance|commut\w*|drive|driving|journey|transport|route|routing)\b/i.test(question)) {
+    answer.textContent = "The available inputs contain no patient travel times or distances, so I can’t determine which county has the longest journey.";
+    answerSource.textContent = "Decision Policy scope check";
+    return;
+  }
+  if (selectedMode === null) {
+    answer.textContent = "Run a Google Sheet allocation or the sample rehearsal first so I can use its results.";
+    return;
+  }
+  const useSheet = selectedMode;
+  for (const button of controls) button.disabled = true;
+  answer.textContent = useSheet ? "Refreshing the Sheet and weather for this question…" : "Checking the sample allocation…";
+  try {
+    const result = await readAllocation(useSheet);
+    show(result);
+    const source = useSheet ? "Google Sheet, Met Éireann and DHA90" : "Fictional rehearsal and DHA90";
+    try {
+      const response = await fetch(workerOrigin + "/explain", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        signal: AbortSignal.timeout(18000),
+        body: JSON.stringify({ question, evidence: explanationEvidence(result) })
+      });
+      if (!response.ok) throw new Error("AI explanation unavailable");
+      const body = await response.json();
+      if (typeof body.answer !== "string" || !body.answer.trim()) throw new Error("Empty answer");
+      answer.textContent = body.answer;
+      answerSource.textContent = "AI explanation based on " + source + " for week of " + result.week + ".";
+    } catch {
+      if (/\b(?:allocation|allocat\w*|gap|sessions?|benchmark|median|tie[- ]?break)\b/i.test(question)) {
+        showComputedExplanation(question, result);
+        answerSource.textContent = "AI explanation unavailable. Shown from " + source + " for week of " + result.week + ".";
+      } else {
+        answer.textContent = "The explanation service is unavailable. The allocation and its reasons are shown above.";
+      }
+    }
+  } catch (error) {
+    document.getElementById("results").hidden = true;
+    answer.textContent = "I couldn’t refresh the inputs. " + error.message;
+  } finally {
+    for (const button of controls) button.disabled = false;
+  }
+});
 
 document.getElementById("sheet").addEventListener("click", () => run(true));
 document.getElementById("sample").addEventListener("click", () => run(false));
