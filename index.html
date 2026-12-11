@@ -117,6 +117,8 @@
   </header>
   <section aria-labelledby="input-heading">
     <h2 id="input-heading">Run an allocation rehearsal</h2>
+    <p>The Sheet’s <code>fictional_waiting_list</code> counts appointment requests ready to book. Existing slots are subtracted to find the uncovered booking gap.</p>
+    <p>Age priority uses HIPE bands <strong>0–14 and 75+</strong>. In DHA90’s 2025 Ireland eye day cases, ages 0–14 accounted for 937 of 79,372 (1.18%) and ages 75+ for 42,846 (53.98%). These are discharge counts. The Sheet supplies the fictional booking gaps by age.</p>
     <p>Operational figures are fictional. Leave the Sheet's weather overrides blank to use Met Éireann. An Orange or Red warning overlapping the planning week holds that county for scheduling review.</p>
     <p>The scheduling lead finalises the allocation at least 36 hours before the planned clinic. A clinic time is needed to show its deadline.</p>
     <div class="actions">
@@ -145,7 +147,7 @@
     <ol id="rounds"></ol>
     <div class="table-wrap" role="region" aria-label="County allocation details" tabindex="0">
       <table>
-        <thead><tr><th>County</th><th>Starting gap</th><th>Sessions</th><th>Remaining gap</th><th>Under 5 or 70+ still uncovered</th><th>Historical median</th><th>Weather</th><th>Scheduling status</th><th>Clinic start</th><th>Finalise by</th><th>Notes</th></tr></thead>
+        <thead><tr><th>County</th><th>Starting gap</th><th>Sessions</th><th>Remaining gap</th><th>Ages 0–14 or 75+ still uncovered</th><th>Historical median</th><th>Weather</th><th>Scheduling status</th><th>Clinic start</th><th>Finalise by</th><th>Notes</th></tr></thead>
         <tbody id="county-results"></tbody>
       </table>
     </div>
@@ -167,12 +169,13 @@
 <script>
 "use strict";
 const history = Object.freeze({"carlow": 638, "cavan": 1031, "clare": 1908, "cork": 6177, "donegal": 3445, "dublin": 23538, "galway": 3734, "kerry": 1144, "kildare": 3204, "kilkenny": 953, "laois": 1138, "leitrim": 810, "limerick": 3584, "longford": 642, "louth": 2048, "mayo": 2507, "meath": 2591, "monaghan": 1036, "offaly": 1236, "roscommon": 1043, "sligo": 2363, "tipperary": 2373, "waterford": 1413, "westmeath": 1198, "wexford": 2587, "wicklow": 3559});
-const countyColumns = ["county_id", "county", "ready_to_book", "existing_slots",
+const countyColumns = ["county_id", "county", "existing_slots",
   "slots_per_session", "last_clinic_date", "site_ready", "max_extra_sessions",
   "notes", "weather_override", "max_extra_sessions_override"];
-const ageColumns = ["uncovered_under_5", "uncovered_70_plus"];
+const ageColumns = ["uncovered_0_to_14", "uncovered_75_plus"];
+const waitingListColumn = "fictional_waiting_list";
 const exampleCounties = [
-  countyColumns.join(","),
+  ["county_id", "county", waitingListColumn, ...countyColumns.slice(2)].join(","),
   "galway,Galway,38,30,10,2026-12-04,TRUE,2,Fictional rehearsal data,,",
   "offaly,Offaly,31,13,10,2026-11-27,TRUE,2,Fictional rehearsal data,,",
   "westmeath,Westmeath,30,12,10,2026-11-27,TRUE,2,Fictional rehearsal data,,",
@@ -297,8 +300,15 @@ function warningsForWeek(feed, week, weekStart) {
 
 function allocate(countyCsv, settingsCsv, feed = null) {
   const inputs = readCsv(countyCsv, countyColumns, "county_inputs");
+  const inputColumns = inputs[0] ?? {};
+  const waitingList = [waitingListColumn, "ready_to_book"].find(column => Object.hasOwn(inputColumns, column));
+  if (inputs.length && !waitingList) throw new Error("Add the " + waitingListColumn + " column.");
   if (inputs[0] && Object.hasOwn(inputs[0], ageColumns[0]) !== Object.hasOwn(inputs[0], ageColumns[1])) {
-    throw new Error("Add both age columns: uncovered_under_5 and uncovered_70_plus.");
+    throw new Error("Add both age columns: " + ageColumns.join(" and ") + ".");
+  }
+  if (!Object.hasOwn(inputColumns, ageColumns[0])
+      && inputs.some(row => row.uncovered_under_5 || row.uncovered_70_plus)) {
+    throw new Error("Enter new counts for ages 0–14 and 75+. The former age bands cannot be used for age priority.");
   }
   const agePriorityEnabled = inputs.some(row => ageColumns.some(column => Boolean(row[column])));
   const entries = readCsv(settingsCsv, ["setting", "value"], "settings");
@@ -328,7 +338,7 @@ function allocate(countyCsv, settingsCsv, feed = null) {
     const weather = override || weatherLevels[liveLevel];
     const site = row.site_ready.toUpperCase();
     if (!["TRUE", "FALSE"].includes(site)) throw new Error(row.county + " site_ready must be TRUE or FALSE.");
-    const startingGap = Math.max(0, integer(row.ready_to_book, id + " ready_to_book")
+    const startingGap = Math.max(0, integer(row[waitingList], id + " " + waitingList)
       - integer(row.existing_slots, id + " existing_slots"));
     const priorityRemaining = agePriorityEnabled
       ? ageColumns.reduce((total, column) => total + integer(row[column], id + " " + column), 0)
@@ -407,8 +417,8 @@ function show(result) {
   document.getElementById("metric-covered").textContent = covered;
   document.getElementById("metric-remaining").textContent = remaining;
   document.getElementById("age-priority").textContent = agePriorityEnabled
-    ? "Age priority applied to uncovered appointments for under-5s and people aged 70 and over."
-    : "Age priority inactive. The Sheet has no age-priority counts entered.";
+    ? "Age priority applied to uncovered appointments for ages 0–14 and 75+."
+    : "Age priority inactive. No uncovered counts for ages 0–14 or 75+ were entered.";
   const setDeadlines = counties.filter(county => county.clinic);
   const due = setDeadlines.filter(county => county.clinic.needsReview);
   const nextDeadline = Math.min(...setDeadlines.filter(county => !county.clinic.needsReview)
@@ -549,6 +559,9 @@ function explanationEvidence(result) {
   const { week, checkedAt, agePriorityEnabled, sessions, rounds, counties } = result;
   return {
     week, weatherCheckedAt: checkedAt ?? null, agePriorityEnabled, sessions,
+    priorityAgeBands: ["0–14", "75+"],
+    ageBandEvidence: {source: "DHA90, Ireland, 2025 eye day-case discharges, both sexes",
+      total: 79372, age0To14: 937, age75To84: 29276, age85Plus: 13570},
     rounds,
     counties: counties.map(county => ({
       county: county.name, startingGap: county.startingGap, remainingGap: county.remaining,
