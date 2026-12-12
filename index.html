@@ -120,7 +120,7 @@
     <p>The Sheet’s <code>fictional_waiting_list</code> counts appointment requests ready to book. Existing slots are subtracted to find the uncovered booking gap.</p>
     <p>Age priority uses HIPE bands <strong>0–14 and 75+</strong>. In DHA90’s 2025 Ireland eye day cases, ages 0–14 accounted for 937 of 79,372 (1.18%) and ages 75+ for 42,846 (53.98%). These are discharge counts. The Sheet supplies the fictional booking gaps by age.</p>
     <p>Operational figures are fictional. Leave the Sheet's weather overrides blank to use Met Éireann. An Orange or Red warning overlapping the planning week holds that county for scheduling review.</p>
-    <p>The scheduling lead finalises the allocation at least 36 hours before the planned clinic. A clinic time is needed to show its deadline.</p>
+    <p>Enter the clinic start in the Sheet in Irish local time, for example <strong>12/12/26 10:00</strong>. The scheduling lead finalises the allocation at least 36 hours before the planned clinic.</p>
     <div class="actions">
       <button id="sheet">Read Google Sheet and run</button>
       <button id="sample" class="secondary">Run sample rehearsal</button>
@@ -261,14 +261,45 @@ function localDay(time) {
   return parts.year + "-" + parts.month + "-" + parts.day;
 }
 
+const clinicClock = new Intl.DateTimeFormat("en-IE", {
+  timeZone: "Europe/Dublin", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+});
+
+function irishWallTime(instant) {
+  const {year, month, day, hour, minute, second} = Object.fromEntries(
+    clinicClock.formatToParts(instant).map(part => [part.type, part.value])
+  );
+  return Date.parse(`${year.padStart(4, "0")}-${month}-${day}T${hour}:${minute}:${second}Z`);
+}
+
 function clinicTiming(value, county, checkedAt) {
   if (!value) return null;
-  const parts = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
-  const start = Date.parse(value);
-  if (!parts || !Number.isFinite(start)) {
-    throw new Error(county + " clinic_start needs a date, time and time zone, for example 2026-12-17T14:00:00+00:00.");
+  const label = county + " clinic_start";
+  const local = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})\s+(\d{1,2}):([0-5]\d)(?::([0-5]\d))?$/.exec(value);
+  let start;
+  if (local) {
+    const [, day, month, year, hour, minute, second = "00"] = local;
+    const isoDay = `${year.length === 2 ? "20" + year : year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+    date(isoDay, label + " date");
+    if (Number(hour) > 23) throw new Error(label + " uses 24-hour time, for example 12/12/26 10:00.");
+    const wall = Date.parse(`${isoDay}T${hour.padStart(2, "0")}:${minute}:${second}Z`);
+    const dayMs = 24 * 60 * 60 * 1000;
+    // Sample on each side so we consider both offsets on clock-change days.
+    const offsets = new Set([wall - dayMs, wall + dayMs].map(time => irishWallTime(time) - time));
+    const matches = [...offsets].map(offset => wall - offset).filter(time => irishWallTime(time) === wall);
+    if (matches.length !== 1) {
+      throw new Error(label + " falls in the hour when the Irish clocks change. Choose a time outside that hour.");
+    }
+    [start] = matches;
+  } else {
+    const iso = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:Z|[+-]\d{2}:\d{2})$/.exec(value);
+    start = Date.parse(value);
+    if (!iso || !Number.isFinite(start)) {
+      throw new Error(label + " needs a date and time in Irish local time, for example 12/12/26 10:00.");
+    }
+    date(iso[1], label + " date");
   }
-  date(parts[1], county + " clinic_start date");
   const deadline = start - finalisationLeadMs;
   return { start, deadline, needsReview: checkedAt >= deadline };
 }
